@@ -175,12 +175,20 @@ export const FileUploadZone: React.FC<FileUploadZoneProps> = ({
         </span>
         <div className="flex flex-wrap gap-1.5">
           <a
+            href={`${API_BASE_URL}/api/v1/download/sample-vcf/patient_multidisease_comprehensive.vcf`}
+            download
+            className="inline-flex items-center space-x-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 px-2.5 py-1 text-[10px] font-black border border-indigo-200 transition-colors shadow-2xs"
+          >
+            <Download className="h-3 w-3" />
+            <span>🌟 Full 13-Disease Panel (.vcf)</span>
+          </a>
+          <a
             href={`${API_BASE_URL}/api/v1/download/sample-vcf/patient_cad_high_risk.vcf`}
             download
             className="inline-flex items-center space-x-1 rounded-lg bg-slate-100 hover:bg-brand-50 hover:text-brand-700 px-2.5 py-1 text-[10px] font-bold text-slate-700 border border-slate-200 transition-colors"
           >
             <Download className="h-3 w-3" />
-            <span>High CAD (.vcf)</span>
+            <span>CAD Heart (.vcf)</span>
           </a>
           <a
             href={`${API_BASE_URL}/api/v1/download/sample-vcf/patient_t2d_metabolic.vcf.gz`}

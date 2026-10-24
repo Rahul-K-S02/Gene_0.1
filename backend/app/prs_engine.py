@@ -129,22 +129,25 @@ class PRSEngine:
         
         # Final standardized Z-score relative to reference distribution
         normalized_z = (raw_score - mu_pop) / sigma_pop
-        
-        # Calculate percentile using standard normal CDF
+
+        # --- Percentile ---
+        # When 0 real SNPs found: all SNPs imputed to mean → normalized_z = 0 → 50th %ile.
+        # We keep this mathematically correct (it means "population average for this disease")
+        # but set confidence = 0 so downstream code knows to use heritability priors.
         percentile = float(norm.cdf(normalized_z) * 100.0)
         percentile = min(max(percentile, 0.1), 99.9)
 
         confidence_score = float(found_snps / total_snps) if total_snps > 0 else 0.0
 
         return {
-            "disease_id": disease_id,
-            "raw_score": round(raw_score, 4),
-            "standardized_z": round(normalized_z, 3),
-            "percentile": round(percentile, 1),
-            "snps_found": found_snps,
-            "snps_total": total_snps,
+            "disease_id":       disease_id,
+            "raw_score":        round(raw_score, 4),
+            "standardized_z":   round(normalized_z, 3),
+            "percentile":       round(percentile, 1),
+            "snps_found":       found_snps,
+            "snps_total":       total_snps,
             "confidence_score": round(confidence_score, 2),
-            "snp_breakdown": snp_details
+            "snp_breakdown":    snp_details,
         }
 
     def compute_all_prs(self, user_dosages: Dict[str, float]) -> Dict[str, Dict[str, Any]]:

@@ -1,0 +1,91 @@
+{
+  "benchmark_date": "2026-10-14 15:43:35 UTC",
+  "n_cases_evaluated": 5,
+  "metrics": {
+    "overall_groundedness": {
+      "mean": 0.9053,
+      "std": 0.0306,
+      "median": 0.9203,
+      "min": 0.8625,
+      "max": 0.9426
+    },
+    "claim_faithfulness": {
+      "mean": 0.8507,
+      "std": 0.069
+    },
+    "numerical_consistency": {
+      "mean": 0.9125,
+      "std": 0.0221
+    },
+    "citation_accuracy": {
+      "mean": 1.0,
+      "std": 0.0
+    },
+    "hallucination_rate": {
+      "mean": 0.1493,
+      "std": 0.069
+    }
+  },
+  "individual_case_results": [
+    {
+      "case_name": "High CAD & Metabolic Syndrome",
+      "model_used": "qwen/qwen3.8-27b",
+      "duration_sec": 8.32,
+      "sentences_count": 43,
+      "numbers_count": 27,
+      "faithfulness": 0.7674,
+      "numerical_consistency": 0.8889,
+      "citation_accuracy": 1.0,
+      "overall_groundedness": 0.8625,
+      "hallucination_rate": 0.2326
+    },
+    {
+      "case_name": "Elevated T2D & Sedentary Habit",
+      "model_used": "qwen/qwen3.8-27b",
+      "duration_sec": 39.89,
+      "sentences_count": 39,
+      "numbers_count": 27,
+      "faithfulness": 0.9231,
+      "numerical_consistency": 0.8889,
+      "citation_accuracy": 1.0,
+      "overall_groundedness": 0.9248,
+      "hallucination_rate": 0.0769
+    },
+    {
+      "case_name": "Healthy Active Baseline",
+      "model_used": "qwen/qwen3.8-27b",
+      "duration_sec": 45.76,
+      "sentences_count": 44,
+      "numbers_count": 19,
+      "faithfulness": 0.9091,
+      "numerical_consistency": 0.9474,
+      "citation_accuracy": 1.0,
+      "overall_groundedness": 0.9426,
+      "hallucination_rate": 0.0909
+    },
+    {
+      "case_name": "Stage 2 Hypertension & Sleep Deprivation",
+      "model_used": "qwen/qwen3.8-27b",
+      "duration_sec": 45.91,
+      "sentences_count": 44,
+      "numbers_count": 35,
+      "faithfulness": 0.8864,
+      "numerical_consistency": 0.9143,
+      "citation_accuracy": 1.0,
+      "overall_groundedness": 0.9203,
+      "hallucination_rate": 0.1136
+    },
+    {
+      "case_name": "Elevated Familial Breast Cancer",
+      "model_used": "qwen/qwen3.8-27b",
+      "duration_sec": 47.04,
+      "sentences_count": 43,
+      "numbers_count": 26,
+      "faithfulness": 0.7674,
+      "numerical_consistency": 0.9231,
+      "citation_accuracy": 1.0,
+      "overall_groundedness": 0.8762,
+      "hallucination_rate": 0.2326
+    }
+  ]
+}

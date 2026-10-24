@@ -336,6 +336,10 @@ export default function HomePage() {
                 diseaseName={selectedDiseaseObj.disease_name}
                 userPercentile={selectedDiseaseObj.prs_percentile}
                 userZScore={selectedDiseaseObj.prs_standardized_z}
+                fusedPercentile={selectedDiseaseObj.fused_percentile}
+                snpsFound={selectedDiseaseObj.snps_found}
+                snpsTotal={selectedDiseaseObj.snps_total}
+                confidenceScore={selectedDiseaseObj.confidence_score}
               />
 
               {/* SHAP Waterfall Feature Importance */}

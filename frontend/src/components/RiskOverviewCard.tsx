@@ -82,11 +82,14 @@ export const RiskOverviewCard: React.FC<RiskOverviewCardProps> = ({
                 <div className="grid grid-cols-2 gap-2 my-3 rounded-lg bg-white p-2.5 border border-slate-100 shadow-xs">
                   <div>
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                      PRS Percentile
+                      Combined Risk %ile
                     </span>
-                    <span className={`text-base font-extrabold ${getPercentileColor(d.prs_percentile)}`}>
-                      {d.prs_percentile.toFixed(1)}
+                    <span className={`text-base font-extrabold ${getPercentileColor(d.fused_percentile ?? d.prs_percentile)}`}>
+                      {(d.fused_percentile ?? d.prs_percentile).toFixed(0)}
                       <span className="text-xs font-medium text-slate-500">th %ile</span>
+                    </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      DNA PRS: {d.prs_percentile.toFixed(0)}th
                     </span>
                   </div>
                   <div>
@@ -96,13 +99,21 @@ export const RiskOverviewCard: React.FC<RiskOverviewCardProps> = ({
                     <span className="text-base font-extrabold text-slate-900">
                       {(d.fused_absolute_risk_10yr * 100).toFixed(1)}%
                     </span>
+                    <span className="text-[10px] text-slate-400 block mt-0.5">
+                      RR: {d.fused_relative_risk.toFixed(2)}x
+                    </span>
                   </div>
                 </div>
 
                 {/* Genetics vs Lifestyle Proportion Bar */}
                 <div className="mb-2">
                   <div className="flex justify-between text-[11px] font-semibold text-slate-600 mb-1">
-                    <span>Genetics: {d.genetic_contribution_pct.toFixed(0)}%</span>
+                    <span>
+                      Genetics: {d.genetic_contribution_pct.toFixed(0)}%
+                      <span className="text-[9px] font-medium text-slate-400 ml-1">
+                        {d.snps_found > 0 ? '(From DNA)' : '(Baseline)'}
+                      </span>
+                    </span>
                     <span>Lifestyle: {d.lifestyle_contribution_pct.toFixed(0)}%</span>
                   </div>
                   <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-slate-200">

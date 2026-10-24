@@ -37,6 +37,7 @@ export interface DiseaseRiskResult {
   confidence_score: number;
   fused_relative_risk: number;
   fused_absolute_risk_10yr: number;
+  fused_percentile?: number;
   risk_category: 'Low' | 'Average' | 'Elevated' | 'High';
   genetic_contribution_pct: number;
   lifestyle_contribution_pct: number;

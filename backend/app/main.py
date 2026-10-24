@@ -588,7 +588,9 @@ async def analyze_genomic_risk(request: Request):
             disease_id=d_id,
             prs_standardized_z=prs_info["standardized_z"],
             prs_percentile=prs_info["percentile"],
-            lifestyle=lifestyle
+            lifestyle=lifestyle,
+            snps_found=prs_info.get("snps_found", 0),
+            snps_total=prs_info.get("snps_total", 0),
         )
 
         shap_mode, shap_imp, waterfall_b64 = shap_explainer.explain(
@@ -610,6 +612,7 @@ async def analyze_genomic_risk(request: Request):
             confidence_score=prs_info["confidence_score"],
             fused_relative_risk=fusion_info["fused_relative_risk"],
             fused_absolute_risk_10yr=fusion_info["fused_absolute_risk_10yr"],
+            fused_percentile=fusion_info.get("fused_percentile", 50.0),
             risk_category=fusion_info["risk_category"],
             genetic_contribution_pct=fusion_info["genetic_contribution_pct"],
             lifestyle_contribution_pct=fusion_info["lifestyle_contribution_pct"],

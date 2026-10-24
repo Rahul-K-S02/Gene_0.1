@@ -115,6 +115,7 @@ class DiseaseRiskResult(BaseModel):
     confidence_score: float
     fused_relative_risk: float
     fused_absolute_risk_10yr: float
+    fused_percentile: Optional[float] = 50.0
     risk_category: str
     genetic_contribution_pct: float
     lifestyle_contribution_pct: float
