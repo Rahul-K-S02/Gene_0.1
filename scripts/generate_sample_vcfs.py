@@ -50,6 +50,32 @@ PGX_VARIANTS = [
     ("chr9", 22125503, "rs1333049", "C", "G", "0/1"),
 ]
 
+# 4. 20-Year-Old Boy Profile (Optimal / Protective Baseline)
+BOY_20YO_VARIANTS = [
+    ("chr1", 55039983, "rs11591147", "G", "T", "1/1"),   # Protective CAD (PCSK9, beta = -0.42)
+    ("chr3", 12393125, "rs1801282", "C", "G", "1/1"),    # Protective T2D (PPARG, beta = -0.14)
+    ("chr19", 44908822, "rs7412", "C", "T", "1/1"),      # Protective AD (APOE-e2, beta = -0.65)
+    ("chr9", 22125503, "rs1333049", "C", "G", "0/0"),    # Zero CAD risk copies
+    ("chr2", 21008099, "rs693", "A", "G", "0/0"),        # Zero CAD risk copies
+    ("chr10", 112998590, "rs7903146", "C", "T", "0/0"),  # Zero T2D risk copies
+    ("chr1", 230710048, "rs699", "C", "T", "0/0"),       # Zero HTN risk copies
+    ("chr12", 112045100, "rs2384550", "C", "T", "0/0"),  # Zero HTN risk copies
+]
+
+# 5. 80-Year-Old Man Profile (High Polygenic Cardiovascular & Metabolic Risk)
+MAN_80YO_VARIANTS = [
+    ("chr9", 22125503, "rs1333049", "C", "G", "1/1"),    # High CAD risk (CDKN2A/B, beta = +0.38)
+    ("chr6", 160584488, "rs10455872", "A", "G", "1/1"),  # High CAD risk (LPA, beta = +0.45)
+    ("chr2", 21008099, "rs693", "A", "G", "1/1"),        # High CAD risk (APOB, beta = +0.22)
+    ("chr10", 112998590, "rs7903146", "C", "T", "1/1"),  # High T2D risk (TCF7L2, beta = +0.35)
+    ("chr16", 53767014, "rs9939609", "T", "A", "1/1"),   # High T2D risk (FTO, beta = +0.21)
+    ("chr1", 230710048, "rs699", "C", "T", "1/1"),       # High HTN risk (AGT, beta = +0.19)
+    ("chr12", 112045100, "rs2384550", "C", "T", "1/1"),  # High HTN risk (beta = +0.18)
+    ("chr19", 44908684, "rs429358", "T", "C", "1/1"),    # High AD risk (APOE-e4, beta = +1.15)
+    ("chr1", 55039983, "rs11591147", "G", "T", "0/0"),   # No protective CAD alleles
+    ("chr3", 12393125, "rs1801282", "C", "G", "0/0"),    # No protective T2D alleles
+]
+
 def build_vcf_text(variants):
     lines = [VCF_HEADER.strip()]
     for chrom, pos, rsid, ref, alt, gt in variants:
@@ -62,6 +88,8 @@ def generate_samples():
         ("patient_cad_high_risk.vcf", CAD_VARIANTS),
         ("patient_t2d_metabolic.vcf", T2D_VARIANTS),
         ("patient_pharmgkb_statin_alert.vcf", PGX_VARIANTS),
+        ("patient_20yo_boy_protective.vcf", BOY_20YO_VARIANTS),
+        ("patient_80yo_man_elevated.vcf", MAN_80YO_VARIANTS),
     ]
 
     for filename, var_list in profiles:

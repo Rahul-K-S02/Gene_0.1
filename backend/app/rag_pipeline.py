@@ -166,42 +166,62 @@ class RagPipeline:
         self._init_groq()
 
     def _init_qdrant(self):
-        """Connects to Qdrant Cloud and validates collection major_project without deleting points."""
-        try:
-            from qdrant_client import QdrantClient
-            from qdrant_client.http.models import Distance, VectorParams
+        """Connects to Qdrant Cloud with retry, validates collection major_project without deleting points."""
+        import time as _time
+        from qdrant_client import QdrantClient
+        from qdrant_client.http.models import Distance, VectorParams
 
-            if settings.QDRANT_URL:
-                self.qdrant_client = QdrantClient(
-                    url=settings.QDRANT_URL,
-                    api_key=settings.QDRANT_API_KEY if settings.QDRANT_API_KEY else None,
-                    timeout=8.0
-                )
-                logger.info(f"Connected to Qdrant Cloud. Target collection: '{self.collection_name}'.")
-            else:
-                self.qdrant_client = QdrantClient(":memory:")
-                logger.info("Initialized in-memory Qdrant client.")
+        if not settings.QDRANT_URL:
+            self.qdrant_client = QdrantClient(":memory:")
+            self.qdrant_status = "in-memory"
+            logger.info("QDRANT_URL not set. Initialized in-memory Qdrant client.")
+            return
 
-            # Validate existing collection
-            existing_cols = [c.name for c in self.qdrant_client.get_collections().collections]
-            if self.collection_name in existing_cols:
-                info = self.qdrant_client.get_collection(self.collection_name)
-                self.total_points_count = self.qdrant_client.count(self.collection_name).count
-                self.qdrant_status = "connected"
-                logger.info(
-                    f"Verified Qdrant collection '{self.collection_name}': {self.total_points_count} points preserved."
-                )
-            else:
-                # Create collection if missing with 384-dim cosine config
-                logger.info(f"Collection '{self.collection_name}' not found. Creating collection (384-dim Cosine)...")
-                self.qdrant_client.create_collection(
-                    collection_name=self.collection_name,
-                    vectors_config=VectorParams(size=384, distance=Distance.COSINE)
-                )
-                self.qdrant_status = "connected"
-        except Exception as e:
-            logger.warning(f"Qdrant connection check failed: {e}. Utilizing fallback retrieval.")
-            self.qdrant_status = f"unavailable: {e}"
+        # Build client once (reused across retries)
+        self.qdrant_client = QdrantClient(
+            url=settings.QDRANT_URL,
+            api_key=settings.QDRANT_API_KEY if settings.QDRANT_API_KEY else None,
+            timeout=20.0,
+            check_compatibility=False,  # suppress version-check warning
+        )
+
+        # Retry connecting up to 4 times with exponential backoff
+        MAX_ATTEMPTS = 4
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                existing_cols = [c.name for c in self.qdrant_client.get_collections().collections]
+                if self.collection_name in existing_cols:
+                    self.total_points_count = self.qdrant_client.count(self.collection_name).count
+                    self.qdrant_status = "connected"
+                    logger.info(
+                        f"[Qdrant] Connected ✓ | Collection '{self.collection_name}' | "
+                        f"{self.total_points_count} points | attempt {attempt+1}/{MAX_ATTEMPTS}"
+                    )
+                else:
+                    logger.info(f"Collection '{self.collection_name}' not found. Creating (384-dim Cosine)...")
+                    self.qdrant_client.create_collection(
+                        collection_name=self.collection_name,
+                        vectors_config=VectorParams(size=384, distance=Distance.COSINE)
+                    )
+                    self.total_points_count = 0
+                    self.qdrant_status = "connected"
+                    logger.info(f"[Qdrant] Collection created ✓ | attempt {attempt+1}/{MAX_ATTEMPTS}")
+                return  # success — stop retrying
+
+            except Exception as e:
+                wait = 2 ** attempt * 2  # 2s, 4s, 8s, 16s
+                if attempt < MAX_ATTEMPTS - 1:
+                    logger.warning(
+                        f"[Qdrant] Connection attempt {attempt+1}/{MAX_ATTEMPTS} failed: {e}. "
+                        f"Retrying in {wait}s..."
+                    )
+                    _time.sleep(wait)
+                else:
+                    logger.warning(
+                        f"[Qdrant] All {MAX_ATTEMPTS} connection attempts failed. "
+                        f"Using local fallback retrieval. Last error: {e}"
+                    )
+                    self.qdrant_status = f"unavailable: {e}"
 
     def _init_fastembed(self):
         try:
@@ -230,6 +250,11 @@ class RagPipeline:
         """
         results = []
         rag_source = "local_fallback"
+
+        # ── Lazy reconnect: if Qdrant was unavailable at startup, try again now ──
+        if self.qdrant_client and self.qdrant_status != "connected":
+            logger.info("[Qdrant] Status was unavailable — attempting lazy reconnect...")
+            self._init_qdrant()
 
         if self.qdrant_client and self.embedder and self.qdrant_status == "connected":
             try:
@@ -371,7 +396,8 @@ class RagPipeline:
                         "3. Contrast genetic PRS with modifiable lifestyle factors.\n"
                         "4. Highlight any monogenic ClinVar or PharmGKB drug interactions.\n"
                         "5. Provide 3-4 specific, high-impact lifestyle prescriptions.\n"
-                        f"6. Write the explanation in language: {language}."
+                        f"6. Write the explanation in language: {language}.\n"
+                        "7. Complete all sections thoroughly and ensure the conclusion and recommendations are fully articulated without truncation."
                     )
 
                     evidence_text = "\n\n".join([f"[{c['title']}]: {c['text']}" for c in evidence_chunks])
@@ -392,8 +418,8 @@ class RagPipeline:
                             {"role": "user", "content": user_content}
                         ],
                         temperature=0.3,
-                        max_tokens=900,
-                        timeout=12.0
+                        max_tokens=2500,
+                        timeout=25.0
                     )
                     raw_text = response.choices[0].message.content
                     prescriptions = self._extract_prescriptions(raw_text)
@@ -458,8 +484,8 @@ class RagPipeline:
                             {"role": "user", "content": user_msg}
                         ],
                         temperature=0.2,
-                        max_tokens=600,
-                        timeout=10.0
+                        max_tokens=1024,
+                        timeout=15.0
                     )
                     return res.choices[0].message.content, citations, {"rag_source": rag_source, "explanation_mode": "groq", "model_used": model_candidate}
                 except Exception as ex:
@@ -512,8 +538,8 @@ class RagPipeline:
                         model=model_candidate,
                         messages=messages,
                         temperature=0.3,
-                        max_tokens=700,
-                        timeout=10.0
+                        max_tokens=1024,
+                        timeout=15.0
                     )
                     return res.choices[0].message.content, intent, citations, suggested_actions
                 except Exception as e:

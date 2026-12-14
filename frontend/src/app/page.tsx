@@ -383,7 +383,7 @@ export default function HomePage() {
       {/* Footer */}
       <footer className="border-t border-slate-200 bg-white py-8 text-center text-xs text-slate-500">
         <div className="mx-auto max-w-7xl px-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span>&copy; {new Date().getFullYear()} GeneRisk 2.0 &bull; AI-Powered Genomic Risk Intelligence &amp; Public Health Portal.</span>
+          <span>&copy; {new Date().getFullYear()} GeneRisk 1.0 &bull; AI-Powered Genomic Risk Intelligence &amp; Public Health Portal.</span>
           <span className="text-[11px] text-slate-400 font-medium">
             Standardized Genetics (P+T) &bull; SHAP Explainability &bull; MongoDB Atlas &bull; Ayushman Bharat Portal
           </span>

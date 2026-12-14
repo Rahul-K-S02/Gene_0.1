@@ -39,7 +39,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="flex items-center space-x-2">
               <span className="text-xl font-black tracking-tight text-slate-900">GeneRisk</span>
               <span className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-extrabold text-brand-700 border border-brand-200">
-                2.0 AI
+                1.0 AI
               </span>
             </div>
             <p className="text-[11px] font-medium text-slate-500 hidden sm:block">
