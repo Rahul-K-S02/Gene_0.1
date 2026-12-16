@@ -75,7 +75,7 @@ jobs:
         run: npm run build
 
   deploy-backend-aws:
-    name: Build Docker Image -> ECR -> AWS App Runner
+    name: Build Docker Image -> ECR -> Amazon ECS Express Mode
     needs: [test-backend, test-frontend]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -86,7 +86,7 @@ jobs:
           AWS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           ECR_REPO: ${{ secrets.ECR_REPOSITORY }}
-          APP_RUNNER_ARN: ${{ secrets.APP_RUNNER_SERVICE_ARN }}
+          ECS_EXPRESS_ARN: ${{ secrets.ECS_EXPRESS_SERVICE_ARN }}
         run: |
           if [ -n "$AWS_KEY" ] && [ -n "$AWS_SECRET" ] && [ -n "$ECR_REPO" ]; then
             echo "ecr_ready=true" >> "$GITHUB_OUTPUT"
@@ -95,11 +95,11 @@ jobs:
             echo "Skipping ECR push: add AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and ECR_REPOSITORY to GitHub Secrets."
           fi
 
-          if [ -n "$AWS_KEY" ] && [ -n "$AWS_SECRET" ] && [ -n "$ECR_REPO" ] && [ -n "$APP_RUNNER_ARN" ]; then
-            echo "apprunner_ready=true" >> "$GITHUB_OUTPUT"
+          if [ -n "$AWS_KEY" ] && [ -n "$AWS_SECRET" ] && [ -n "$ECR_REPO" ] && [ -n "$ECS_EXPRESS_ARN" ]; then
+            echo "ecs_ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "apprunner_ready=false" >> "$GITHUB_OUTPUT"
-            echo "Skipping App Runner trigger: APP_RUNNER_SERVICE_ARN not set yet (normal for first ECR push)."
+            echo "ecs_ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ECS Express deploy: ECS_EXPRESS_SERVICE_ARN not set yet (normal for first ECR push)."
           fi
 
       - name: Checkout repository
@@ -136,8 +136,27 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Trigger AWS App Runner deployment
-        if: steps.check_aws.outputs.apprunner_ready == 'true'
+      - name: Deploy new ECR image to Amazon ECS Express Mode
+        if: steps.check_aws.outputs.ecs_ready == 'true'
+        env:
+          NEW_IMAGE: ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}
+          ECS_EXPRESS_ARN: ${{ secrets.ECS_EXPRESS_SERVICE_ARN }}
         run: |
-          aws apprunner start-deployment --service-arn "${{ secrets.APP_RUNNER_SERVICE_ARN }}"
-          echo "Triggered App Runner deployment for ${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}"
+          aws ecs describe-express-gateway-service --service-arn "$ECS_EXPRESS_ARN" > express_desc.json
+          python3 - <<'PY'
+          import json, os
+          with open("express_desc.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          configs = data.get("service", {}).get("activeConfigurations") or []
+          if not configs or "primaryContainer" not in configs[0]:
+              raise SystemExit("Could not find primaryContainer in activeConfigurations")
+          allowed = {"image", "containerPort", "command", "environment", "secrets", "awsLogsConfiguration", "repositoryCredentials"}
+          pc = {k: v for k, v in configs[0]["primaryContainer"].items() if k in allowed and v is not None}
+          pc["image"] = os.environ["NEW_IMAGE"]
+          with open("primary_container.json", "w", encoding="utf-8") as f:
+              json.dump(pc, f)
+          PY
+          aws ecs update-express-gateway-service \
+            --service-arn "$ECS_EXPRESS_ARN" \
+            --primary-container file://primary_container.json
+          echo "Triggered Amazon ECS Express Mode update with $NEW_IMAGE"
