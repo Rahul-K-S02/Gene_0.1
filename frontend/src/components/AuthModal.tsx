@@ -83,7 +83,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     // 2. Try Backend OAuth Redirect Flow if backend is configured
     try {
-      const res = await fetch('http://localhost:8000/api/v1/auth/google/url');
+      const apiBaseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+      const res = await fetch(`${apiBaseUrl}/api/v1/auth/google/url`);
       if (res.ok) {
         const data = await res.json();
         if (data.auth_url) {

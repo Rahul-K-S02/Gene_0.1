@@ -1,0 +1,143 @@
+name: CI/CD - Test & Deploy GeneRisk to AWS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '**.pdf'
+      - '**.docx'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-backend:
+    name: Backend Unit & API Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run deterministic pytest suite
+        env:
+          PUBMED_SYNC_ENABLED: 'false'
+          QDRANT_URL: ''
+          TURSO_DATABASE_URL: ''
+          MONGODB_URI: ''
+        run: |
+          pytest tests/test_api.py tests/test_clumping.py tests/test_fusion.py tests/test_prs.py -v
+
+  test-frontend:
+    name: Frontend Lint & Production Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Type-check frontend
+        run: npx tsc --noEmit
+
+      - name: Build Next.js production bundle
+        env:
+          NEXT_PUBLIC_API_URL: https://example.invalid
+        run: npm run build
+
+  deploy-backend-aws:
+    name: Build Docker Image -> ECR -> AWS App Runner
+    needs: [test-backend, test-frontend]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    steps:
+      - name: Check AWS deployment secrets
+        id: check_aws
+        env:
+          AWS_KEY: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          ECR_REPO: ${{ secrets.ECR_REPOSITORY }}
+          APP_RUNNER_ARN: ${{ secrets.APP_RUNNER_SERVICE_ARN }}
+        run: |
+          if [ -n "$AWS_KEY" ] && [ -n "$AWS_SECRET" ] && [ -n "$ECR_REPO" ]; then
+            echo "ecr_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ecr_ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping ECR push: add AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and ECR_REPOSITORY to GitHub Secrets."
+          fi
+
+          if [ -n "$AWS_KEY" ] && [ -n "$AWS_SECRET" ] && [ -n "$ECR_REPO" ] && [ -n "$APP_RUNNER_ARN" ]; then
+            echo "apprunner_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "apprunner_ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping App Runner trigger: APP_RUNNER_SERVICE_ARN not set yet (normal for first ECR push)."
+          fi
+
+      - name: Checkout repository
+        if: steps.check_aws.outputs.ecr_ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        if: steps.check_aws.outputs.ecr_ready == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION || 'ap-southeast-2' }}
+
+      - name: Log in to Amazon ECR
+        if: steps.check_aws.outputs.ecr_ready == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        if: steps.check_aws.outputs.ecr_ready == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push backend image to ECR
+        if: steps.check_aws.outputs.ecr_ready == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          push: true
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ secrets.ECR_REPOSITORY }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trigger AWS App Runner deployment
+        if: steps.check_aws.outputs.apprunner_ready == 'true'
+        run: |
+          aws apprunner start-deployment --service-arn "${{ secrets.APP_RUNNER_SERVICE_ARN }}"
+          echo "Triggered App Runner deployment for ${{ secrets.ECR_REPOSITORY }}:${{ github.sha }}"

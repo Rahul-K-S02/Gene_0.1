@@ -58,12 +58,17 @@ class Settings(BaseModel):
     MODELS_DIR: Path = BASE_DIR / "models"
     DATA_DIR: Path = BASE_DIR / "data"
     
-    # CORS Origins
+    # CORS Origins (comma-separated in env) + regex for Amplify/Vercel previews
     CORS_ORIGINS: list[str] = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://*.vercel.app",
+        o.strip() for o in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000"
+        ).split(",") if o.strip()
     ]
+    CORS_ORIGIN_REGEX: str = os.getenv(
+        "CORS_ORIGIN_REGEX",
+        r"https://.*\.(amplifyapp\.com|vercel\.app)"
+    )
 
 settings = Settings()
 
