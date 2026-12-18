@@ -66,11 +66,18 @@ export const RiskOverviewCard: React.FC<RiskOverviewCardProps> = ({
               {/* Header: Title & Risk Category */}
               <div>
                 <div className="flex items-start justify-between mb-2">
-                  <span className="text-sm font-bold text-slate-900 leading-tight">
-                    {d.disease_name}
-                  </span>
+                  <div>
+                    <span className="text-sm font-bold text-slate-900 leading-tight block">
+                      {d.disease_name}
+                    </span>
+                    {(d.clinician_review_count ?? 0) > 0 && (
+                      <span className="inline-flex items-center mt-1 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+                        Clinician-Calibrated ({d.clinician_review_count})
+                      </span>
+                    )}
+                  </div>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold border ${getBadgeStyle(
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold border shrink-0 ${getBadgeStyle(
                       d.risk_category
                     )}`}
                   >

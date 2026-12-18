@@ -29,7 +29,8 @@ from app.schemas import (
     DiseaseRiskResult, SimulationRequest, SimulationResponse,
     ChatRequest, ChatResponse, SupportedPanelItem,
     UserRegisterRequest, UserLoginRequest, GoogleAuthRequest, AuthResponse, UserResponse,
-    HistorySaveRequest, HistoryItemResponse, AgentChatRequest, AgentChatResponse
+    HistorySaveRequest, HistoryItemResponse, AgentChatRequest, AgentChatResponse,
+    ClinicianFeedbackRequest, ClinicianFeedbackResponse
 )
 from app.vcf_parser import parse_vcf_stream, clean_genomic_input
 from app.prs_engine import prs_engine
@@ -580,11 +581,32 @@ async def analyze_genomic_risk(request: Request):
     pharmgkb_alerts = lookup_pharmgkb_variants(genomic_data)
     log_clinvar_pharmgkb(clinvar_annotations, pharmgkb_alerts)
 
-    # 3. Late-Fusion & SHAP Explainability
+    patient_dict = {
+        "age": lifestyle.age,
+        "sex": lifestyle.sex,
+        "bmi": lifestyle.bmi,
+        "smoking_status": lifestyle.smoking_status,
+        "physical_activity": lifestyle.physical_activity_hours_per_week,
+        "systolic_bp": lifestyle.systolic_bp,
+        "diastolic_bp": getattr(lifestyle, "diastolic_bp", 80) or 80,
+        "diet_score": lifestyle.mediterranean_diet_score,
+        "sleep_hours": lifestyle.sleep_hours
+    }
+
+    # 3. Late-Fusion & SHAP Explainability (with Specialist Clinical Calibration)
     disease_risk_results: List[DiseaseRiskResult] = []
     primary_shap_mode = "real_shap"
+    clinician_calibrated_diseases = 0
 
     for d_id, prs_info in prs_results.items():
+        cal = mongo_service.compute_clinician_calibration(
+            disease_id=d_id,
+            prs_z=prs_info["standardized_z"],
+            patient_features=patient_dict,
+        )
+        if cal["review_count"] > 0 and abs(cal["multiplier"] - 1.0) >= 0.005:
+            clinician_calibrated_diseases += 1
+
         fusion_info = fuse_genetic_and_lifestyle_risk(
             disease_id=d_id,
             prs_standardized_z=prs_info["standardized_z"],
@@ -592,6 +614,8 @@ async def analyze_genomic_risk(request: Request):
             lifestyle=lifestyle,
             snps_found=prs_info.get("snps_found", 0),
             snps_total=prs_info.get("snps_total", 0),
+            calibration_multiplier=cal["multiplier"],
+            clinician_review_count=cal["review_count"],
         )
 
         shap_mode, shap_imp, waterfall_b64 = shap_explainer.explain(
@@ -620,7 +644,10 @@ async def analyze_genomic_risk(request: Request):
             shap_mode=shap_mode,
             shap_feature_importance=shap_imp,
             shap_waterfall_plot_b64=waterfall_b64,
-            key_risk_drivers=fusion_info["key_risk_drivers"]
+            key_risk_drivers=fusion_info["key_risk_drivers"],
+            clinician_calibration_multiplier=cal["multiplier"],
+            clinician_review_count=cal["review_count"],
+            clinician_notes=cal["notes"],
         )
         disease_risk_results.append(risk_res)
 
@@ -629,18 +656,6 @@ async def analyze_genomic_risk(request: Request):
     # Log Lifestyle Fusion and Algorithm Accuracy / SHAP Benchmarks
     log_lifestyle_fusion(lifestyle, disease_risk_results)
     log_shap_and_accuracy(shap_explainer.metrics, disease_risk_results[0] if disease_risk_results else None)
-
-    patient_dict = {
-        "age": lifestyle.age,
-        "sex": lifestyle.sex,
-        "bmi": lifestyle.bmi,
-        "smoking_status": lifestyle.smoking_status,
-        "physical_activity": lifestyle.physical_activity_hours_per_week,
-        "systolic_bp": lifestyle.systolic_bp,
-        "diastolic_bp": getattr(lifestyle, "diastolic_bp", 80) or 80,
-        "diet_score": lifestyle.mediterranean_diet_score,
-        "sleep_hours": lifestyle.sleep_hours
-    }
 
     # 4. RAG Clinical Narrative
     narrative, prescriptions, citations, rag_meta = rag_pipeline.generate_explanation(
@@ -689,9 +704,112 @@ async def analyze_genomic_risk(request: Request):
             "db_source": db_manager.last_used_source,
             "shap_mode": primary_shap_mode,
             "ephemeral_mode": "zero-disk-persistence active",
-            "database_mode": "MongoDB Atlas / Document Store"
+            "database_mode": "MongoDB Atlas / Document Store",
+            "clinician_calibrated_diseases": clinician_calibrated_diseases
         }
     )
+
+# --- Clinician / Specialist Feedback & Calibration Loop ---
+@app.post("/api/v1/clinician-feedback", response_model=ClinicianFeedbackResponse)
+async def submit_clinician_feedback(req: ClinicianFeedbackRequest):
+    """
+    Accepts verified clinician/specialist corrections (e.g., False Positive when clinical exam
+    confirms absence of predicted disease) and persists identity + labeled features for future
+    VCF calibration and model retraining.
+    """
+    allowed_verdicts = {
+        "false_positive",
+        "false_negative",
+        "overestimated",
+        "underestimated",
+        "confirmed_accurate",
+    }
+    verdict = req.verdict.strip().lower()
+    if verdict not in allowed_verdicts:
+        raise HTTPException(status_code=400, detail=f"Invalid verdict '{req.verdict}'.")
+
+    if not req.doctor_name.strip() or not req.specialization.strip() or not req.medical_registration_id.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Doctor name, specialization, and medical registration ID are required.",
+        )
+
+    if len(req.clinical_explanation.strip()) < 10:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide a brief clinical explanation (at least 10 characters).",
+        )
+
+    now_iso = datetime.utcnow().isoformat() + "Z"
+    actual_outcome = req.actual_clinical_outcome
+    if actual_outcome is None:
+        if verdict == "false_positive":
+            actual_outcome = False
+        elif verdict == "false_negative":
+            actual_outcome = True
+
+    doc = {
+        "analysis_id": req.analysis_id.strip(),
+        "disease_id": req.disease_id.strip(),
+        "disease_name": req.disease_name or req.disease_id.upper(),
+        "doctor_name": req.doctor_name.strip(),
+        "specialization": req.specialization.strip(),
+        "medical_registration_id": req.medical_registration_id.strip(),
+        "institution": (req.institution or "").strip(),
+        "doctor_email": (req.doctor_email or "").strip(),
+        "verdict": verdict,
+        "actual_clinical_outcome": actual_outcome,
+        "clinical_explanation": req.clinical_explanation.strip(),
+        "suggested_adjustment_notes": (req.suggested_adjustment_notes or "").strip(),
+        "predicted_category": req.predicted_category,
+        "predicted_10yr_risk_pct": req.predicted_10yr_risk_pct,
+        "prs_z": req.prs_z or 0.0,
+        "prs_percentile": req.prs_percentile or 50.0,
+        "patient_features": req.patient_features or {},
+        "timestamp": now_iso,
+    }
+    feedback_id = mongo_service.save_clinician_feedback(doc)
+    logger.info(
+        f"[CLINICIAN FEEDBACK] Saved {feedback_id} by Dr. {doc['doctor_name']} "
+        f"({doc['specialization']}, Reg={doc['medical_registration_id']}) for {doc['disease_id']} -> {verdict}"
+    )
+
+    return ClinicianFeedbackResponse(
+        status="saved",
+        feedback_id=feedback_id,
+        disease_id=doc["disease_id"],
+        verdict=verdict,
+        message=(
+            f"Specialist review recorded under {feedback_id}. Future VCF analyses for "
+            f"{doc['disease_name']} will automatically incorporate this calibration."
+        ),
+        timestamp=now_iso,
+    )
+
+@app.get("/api/v1/clinician-feedback")
+async def list_clinician_feedback(disease_id: Optional[str] = None, limit: int = 20):
+    """Returns recent specialist reviews for transparency without exposing personal email addresses."""
+    records = mongo_service.get_clinician_feedback(disease_id=disease_id, limit=min(limit, 50))
+    safe_records = []
+    for r in records:
+        safe_records.append({
+            "feedback_id": r.get("feedback_id"),
+            "analysis_id": r.get("analysis_id"),
+            "disease_id": r.get("disease_id"),
+            "disease_name": r.get("disease_name"),
+            "doctor_name": r.get("doctor_name"),
+            "specialization": r.get("specialization"),
+            "medical_registration_id": r.get("medical_registration_id"),
+            "institution": r.get("institution", ""),
+            "verdict": r.get("verdict"),
+            "actual_clinical_outcome": r.get("actual_clinical_outcome"),
+            "clinical_explanation": r.get("clinical_explanation"),
+            "suggested_adjustment_notes": r.get("suggested_adjustment_notes", ""),
+            "predicted_category": r.get("predicted_category"),
+            "predicted_10yr_risk_pct": r.get("predicted_10yr_risk_pct"),
+            "timestamp": r.get("timestamp"),
+        })
+    return safe_records
 
 # --- Live What-If Simulator ---
 @app.post("/api/v1/simulate", response_model=SimulationResponse)

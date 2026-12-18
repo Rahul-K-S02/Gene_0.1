@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Sparkles, FileDown, MessageSquareQuote, BookOpen, CheckCircle, ExternalLink, Play } from 'lucide-react';
+import { Sparkles, FileDown, MessageSquareQuote, BookOpen, CheckCircle, ExternalLink, Play, Stethoscope } from 'lucide-react';
 import { FormattedMessage } from './FormattedMessage';
 
 interface CitationItem {
@@ -18,6 +18,7 @@ interface RagExplanationProps {
   citations: CitationItem[];
   pdfBase64?: string;
   onOpenChat: () => void;
+  onOpenClinicianReview: () => void;
 }
 
 export const RagExplanation: React.FC<RagExplanationProps> = ({
@@ -26,6 +27,7 @@ export const RagExplanation: React.FC<RagExplanationProps> = ({
   citations,
   pdfBase64,
   onOpenChat,
+  onOpenClinicianReview,
 }) => {
   const handleDownloadPdf = () => {
     if (!pdfBase64) return;
@@ -55,7 +57,7 @@ export const RagExplanation: React.FC<RagExplanationProps> = ({
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center space-x-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={onOpenChat}
@@ -63,6 +65,15 @@ export const RagExplanation: React.FC<RagExplanationProps> = ({
           >
             <MessageSquareQuote className="h-4 w-4" />
             <span>Ask Report Questions</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenClinicianReview}
+            className="flex items-center space-x-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-100 transition-colors shadow-xs"
+          >
+            <Stethoscope className="h-4 w-4" />
+            <span>Specialist Review</span>
           </button>
 
           {pdfBase64 && (

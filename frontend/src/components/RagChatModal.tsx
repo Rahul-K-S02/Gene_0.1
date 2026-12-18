@@ -88,7 +88,9 @@ export const RagChatModal: React.FC<RagChatModalProps> = ({
                 GeneRisk Clinical Q&amp;A Assistant
               </h3>
               <p className="text-[11px] text-slate-500 font-medium">
-                Grounded in Qdrant Medical Evidence Knowledge Base
+                {reportSummary?.analysis_id
+                  ? `Synced with Report ${reportSummary.analysis_id} • Qdrant Medical Knowledge`
+                  : 'Grounded in Qdrant Medical Evidence Knowledge Base'}
               </p>
             </div>
           </div>

@@ -216,6 +216,8 @@ def fuse_genetic_and_lifestyle_risk(
     lifestyle: LifestyleFactors,
     snps_found: int = 0,
     snps_total: int = 0,
+    calibration_multiplier: float = 1.0,
+    clinician_review_count: int = 0,
 ) -> Dict[str, Any]:
     """
     Executes late-fusion between genetic PRS and lifestyle covariates.
@@ -246,6 +248,8 @@ def fuse_genetic_and_lifestyle_risk(
 
     # ── 3. Fused Combined Relative Risk ──────────────────────────────────────
     fused_rr = (genetic_rr ** w_gen) * (lifestyle_rr ** w_life)
+    if abs(calibration_multiplier - 1.0) >= 0.005:
+        fused_rr = fused_rr * max(0.65, min(1.45, calibration_multiplier))
     fused_rr = max(0.15, min(6.0, fused_rr))
 
     # ── 4. 10-Year Absolute Risk ──────────────────────────────────────────────
@@ -290,6 +294,11 @@ def fuse_genetic_and_lifestyle_risk(
             drivers.append(f"Protective genetic profile ({prs_percentile:.1f}th percentile)")
     else:
         drivers.append("Genetic risk at population baseline (No VCF SNPs matched)")
+
+    if clinician_review_count > 0 and abs(calibration_multiplier - 1.0) >= 0.005:
+        drivers.append(
+            f"Specialist clinical calibration applied ({calibration_multiplier:.2f}x from {clinician_review_count} review(s))"
+        )
 
     return {
         "fused_relative_risk": round(fused_rr, 2),

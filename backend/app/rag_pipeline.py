@@ -400,6 +400,15 @@ class RagPipeline:
                         "7. Complete all sections thoroughly and ensure the conclusion and recommendations are fully articulated without truncation."
                     )
 
+                    clinician_notes_lines = []
+                    for d in disease_risks:
+                        if d.get("clinician_review_count", 0) > 0 and d.get("clinician_notes"):
+                            clinician_notes_lines.extend(d.get("clinician_notes", [])[:2])
+                    clinician_section = (
+                        "\n\nPrior Specialist Clinical Calibrations:\n" + "\n".join(clinician_notes_lines)
+                        if clinician_notes_lines else ""
+                    )
+
                     evidence_text = "\n\n".join([f"[{c['title']}]: {c['text']}" for c in evidence_chunks])
                     user_content = (
                         f"Patient Age: {patient_summary.get('age')}, Sex: {patient_summary.get('sex')}, BMI: {patient_summary.get('bmi')}\n"
@@ -407,7 +416,8 @@ class RagPipeline:
                         f"Disease Results:\n" +
                         "\n".join([f"- {d['disease_name']}: PRS Percentile={d['prs_percentile']}%, Category={d['risk_category']}, Fused 10-Yr Absolute Risk={d['fused_absolute_risk_10yr']*100:.1f}%" for d in disease_risks]) +
                         f"\n\nClinVar Pathogenic Variants: {len(clinvar_findings)}\n"
-                        f"PharmGKB Drug Alerts: {len(pharmgkb_alerts)}\n\n"
+                        f"PharmGKB Drug Alerts: {len(pharmgkb_alerts)}"
+                        f"{clinician_section}\n\n"
                         f"Clinical Literature:\n{evidence_text}"
                     )
 
@@ -456,26 +466,130 @@ class RagPipeline:
         }
         return narrative, prescriptions, citations, rag_meta
 
+    def _format_report_context(self, report_data: Optional[Dict[str, Any]]) -> str:
+        """
+        Formats full dynamic report context (patient metrics, multi-disease PRS/fused scores,
+        SHAP drivers, ClinVar/PharmGKB alerts, prescriptions, and narrative) for RAG prompts.
+        Also safely supports lightweight legacy report_summary dicts.
+        """
+        if not report_data:
+            return "No active patient genomic report generated yet."
+
+        # If caller only passed raw patient_summary or a minimal test dict, keep it readable
+        if "disease_risks" not in report_data:
+            return f"Report Summary: {report_data}"
+
+        lines = []
+        if report_data.get("analysis_id"):
+            lines.append(
+                f"Report ID: {report_data['analysis_id']} | Generated At: {report_data.get('generated_at', 'N/A')}"
+            )
+
+        ps = report_data.get("patient_summary") or {}
+        if ps:
+            lines.append(
+                "Patient Profile: "
+                f"Age={ps.get('age')} yrs, Sex={ps.get('sex')}, BMI={ps.get('bmi')} kg/m2, "
+                f"Smoking={ps.get('smoking_status')}, Activity={ps.get('physical_activity')} hrs/wk, "
+                f"BP={ps.get('systolic_bp')}/{ps.get('diastolic_bp', 80)} mmHg, "
+                f"DietScore={ps.get('diet_score')}/10, Sleep={ps.get('sleep_hours')} hrs/night"
+            )
+
+        risks = report_data.get("disease_risks") or []
+        if risks:
+            lines.append("Multi-Disease Polygenic & Fused Risk Table:")
+            for d in risks:
+                ar_pct = d.get("fused_absolute_risk_10yr_pct")
+                if ar_pct is None and d.get("fused_absolute_risk_10yr") is not None:
+                    ar_pct = round(float(d["fused_absolute_risk_10yr"]) * 100.0, 1)
+                top_shap = d.get("top_shap_drivers") or []
+                shap_str = ", ".join(
+                    f"{s.get('feature')}: {s.get('impact'):+.4f}" for s in top_shap[:3]
+                )
+                drivers_str = ", ".join(d.get("key_risk_drivers") or [])
+                lines.append(
+                    f"- {d.get('disease_name')} ({d.get('disease_id')}): "
+                    f"Combined={d.get('combined_percentile', d.get('prs_percentile'))}th %ile, "
+                    f"DNA PRS={d.get('prs_percentile')}th %ile (Z={d.get('prs_standardized_z')}), "
+                    f"Category={d.get('risk_category')}, 10-Yr Risk={ar_pct}%, "
+                    f"Relative Risk={d.get('fused_relative_risk')}x, "
+                    f"Attribution Gen/Life={d.get('genetic_contribution_pct')}%/{d.get('lifestyle_contribution_pct')}%, "
+                    f"Panel SNPs={d.get('snps_found')}/{d.get('snps_total')}"
+                    + (f", ClinicianCalibration={d.get('clinician_calibration_multiplier')}x ({d.get('clinician_review_count')} reviews)" if d.get("clinician_review_count", 0) > 0 else "")
+                    + (f", Drivers=[{drivers_str}]" if drivers_str else "")
+                    + (f", Top SHAP=[{shap_str}]" if shap_str else "")
+                )
+                for cn in (d.get("clinician_notes") or [])[:2]:
+                    lines.append(f"  * Specialist Note: {cn}")
+
+        clinvar = report_data.get("clinvar_pathogenic_findings") or []
+        lines.append(f"ClinVar Pathogenic Variants ({len(clinvar)}):")
+        for c in clinvar:
+            lines.append(
+                f"- {c.get('gene')} {c.get('rsid')}: {c.get('clinical_significance')} ({c.get('phenotype')})"
+            )
+
+        pharmgkb = report_data.get("pharmgkb_alerts") or []
+        lines.append(f"PharmGKB Drug Alerts ({len(pharmgkb)}):")
+        for p in pharmgkb:
+            lines.append(
+                f"- {p.get('gene')} {p.get('rsid')} -> {p.get('drug')}: {p.get('clinical_recommendation')}"
+            )
+
+        prescriptions = report_data.get("ai_lifestyle_prescriptions") or []
+        if prescriptions:
+            lines.append("Personalized Prescriptions:")
+            for rx in prescriptions:
+                lines.append(f"- {rx}")
+
+        narrative = (report_data.get("ai_explanation_narrative") or "").strip()
+        if narrative:
+            lines.append(f"Report Narrative Excerpt:\n{narrative[:2500]}")
+
+        return "\n".join(lines)
+
+    def _build_retrieval_query(self, query: str, report_data: Optional[Dict[str, Any]]) -> str:
+        """Enriches generic report questions with top elevated conditions for targeted Qdrant retrieval."""
+        if not report_data or "disease_risks" not in report_data:
+            return query
+        top_diseases = [
+            d.get("disease_name")
+            for d in report_data.get("disease_risks", [])
+            if d.get("risk_category") in ("High", "Elevated") and d.get("disease_name")
+        ][:2]
+        if not top_diseases:
+            top_diseases = [
+                d.get("disease_name")
+                for d in report_data.get("disease_risks", [])
+                if d.get("disease_name")
+            ][:2]
+        return f"{query} ({', '.join(top_diseases)})" if top_diseases else query
+
     def answer_question(
         self,
         question: str,
         report_summary: Dict[str, Any],
         language: str = "en"
     ) -> Tuple[str, List[Dict[str, str]], Dict[str, Any]]:
-        evidence_chunks, rag_source = self.retrieve_relevant_evidence(question, top_k=3)
+        retrieval_query = self._build_retrieval_query(question, report_summary)
+        evidence_chunks, rag_source = self.retrieve_relevant_evidence(retrieval_query, top_k=3)
         citations = [{"title": c["title"], "citation": c["citation"], "url": c.get("url", ""), "pmid": c.get("pmid", "")} for c in evidence_chunks]
+
+        formatted_report = self._format_report_context(report_summary)
 
         models_to_try = [settings.GROQ_MODEL] + [m for m in settings.GROQ_FALLBACK_MODELS if m != settings.GROQ_MODEL]
         if self.groq_client and settings.GROQ_API_KEY:
             for model_candidate in models_to_try:
                 try:
                     system_prompt = (
-                        "You are GeneRisk AI Clinical Assistant. Answer the patient's question regarding their genetic report. "
-                        "Be accurate, empathetic, and ground your answer strictly in the clinical context and evidence provided. "
+                        "You are GeneRisk AI Clinical Assistant. Answer the patient's question regarding their active genetic risk report. "
+                        "Use the exact numbers, PRS percentiles, 10-year risks, SHAP drivers, ClinVar/PharmGKB findings, and prescriptions from the Active Patient Report below, "
+                        "and ground clinical explanations in the retrieved medical evidence. "
+                        "Never invent or alter any risk percentages or variant results that are not in the report. "
                         f"Respond in language: {language}."
                     )
                     evidence_text = "\n\n".join([f"[{c['title']}]: {c['text']}" for c in evidence_chunks])
-                    user_msg = f"Report Summary: {report_summary}\nEvidence: {evidence_text}\nQuestion: {question}"
+                    user_msg = f"Active Patient Report:\n{formatted_report}\n\nMedical Evidence:\n{evidence_text}\n\nQuestion: {question}"
 
                     res = self.groq_client.chat.completions.create(
                         model=model_candidate,
@@ -491,11 +605,23 @@ class RagPipeline:
                 except Exception as ex:
                     logger.warning(f"Groq chat model '{model_candidate}' failed: {ex}")
 
-        answer = (
-            f"Based on your genomic risk profile and published medical guidelines: Genetic risk represents statistical "
-            f"susceptibility, not certainty. Adherence to a healthy Mediterranean dietary pattern, regular aerobic exercise (150 min/wk), "
-            f"and blood pressure regulation can offset up to 50% of the genetic hazard. Always review findings with your physician."
-        )
+        risks = report_summary.get("disease_risks") or [] if isinstance(report_summary, dict) else []
+        if risks:
+            top = risks[0]
+            ar_pct = top.get("fused_absolute_risk_10yr_pct", "N/A")
+            answer = (
+                f"In your active report ({report_summary.get('analysis_id', 'Current')}), your highest evaluated condition is "
+                f"{top.get('disease_name')} ({top.get('risk_category')} risk, {ar_pct}% 10-year risk, "
+                f"{top.get('prs_percentile')}th DNA PRS percentile). "
+                "Adherence to regular aerobic exercise (150 min/wk), balanced nutrition, and blood pressure control "
+                "can substantially offset genetic susceptibility. Always review findings with your physician."
+            )
+        else:
+            answer = (
+                "Based on your genomic risk profile and published medical guidelines: Genetic risk represents statistical "
+                "susceptibility, not certainty. Adherence to a healthy Mediterranean dietary pattern, regular aerobic exercise (150 min/wk), "
+                "and blood pressure regulation can offset up to 50% of the genetic hazard. Always review findings with your physician."
+            )
         return answer, citations, {"rag_source": rag_source, "explanation_mode": "deterministic_fallback"}
 
     def answer_agent_chat(
@@ -508,8 +634,11 @@ class RagPipeline:
         intent = "medical_faq"
         suggested_actions = ["Explain My PRS Score", "Cancer Screening Precautions", "What is a VCF File?"]
 
-        evidence_chunks, _ = self.retrieve_relevant_evidence(message, top_k=3)
+        retrieval_query = self._build_retrieval_query(message, patient_context)
+        evidence_chunks, _ = self.retrieve_relevant_evidence(retrieval_query, top_k=3)
         citations = [{"title": c["title"], "citation": c["citation"], "url": c.get("url", ""), "pmid": c.get("pmid", "")} for c in evidence_chunks]
+
+        formatted_report = self._format_report_context(patient_context) if patient_context else ""
 
         models_to_try = [settings.GROQ_MODEL] + [m for m in settings.GROQ_FALLBACK_MODELS if m != settings.GROQ_MODEL]
         if self.groq_client and settings.GROQ_API_KEY:
@@ -517,13 +646,14 @@ class RagPipeline:
                 try:
                     system_prompt = (
                         "You are Dr. GeneRisk, a compassionate, expert AI Health Assistant. "
-                        "You answer all medical related questions by users in a helpful and evidence-based manner. "
+                        "You answer all medical and genomic report questions in a helpful, accurate, and evidence-based manner. "
                         "Rules:\n"
-                        "1. Base your answer on the provided medical evidence where applicable.\n"
-                        "2. For emergency symptoms (e.g. acute chest pain), prioritize dialing emergency helplines (108, 112) immediately.\n"
-                        "3. For home remedies, provide safe, natural habits with standard medical disclaimers.\n"
-                        "4. For government schemes, explain coverage details (₹5 Lakh under PM-JAY, 50-90% discount at Jan Aushadhi) clearly.\n"
-                        f"5. Respond fluently in language: {language}."
+                        "1. When an Active Patient Report is provided, use its exact metrics (PRS percentiles, combined percentiles, 10-year risks, risk categories, SHAP drivers, ClinVar/PharmGKB alerts, lifestyle numbers, and prescriptions) to answer report-specific questions directly without inventing values.\n"
+                        "2. Base clinical guidance on the provided medical evidence where applicable.\n"
+                        "3. For emergency symptoms (e.g. acute chest pain), prioritize dialing emergency helplines (108, 112) immediately.\n"
+                        "4. For home remedies, provide safe, natural habits with standard medical disclaimers.\n"
+                        "5. For government schemes, explain coverage details (₹5 Lakh under PM-JAY, 50-90% discount at Jan Aushadhi) clearly.\n"
+                        f"6. Respond fluently in language: {language}."
                     )
 
                     evidence_text = "\n\n".join([f"[{c['title']}]: {c['text']}" for c in evidence_chunks])
@@ -531,7 +661,7 @@ class RagPipeline:
                     for h in conversation_history[-4:]:
                         messages.append({"role": h.get("role", "user"), "content": h.get("content", "")})
 
-                    context_str = f"Patient context: {patient_context}\n" if patient_context else ""
+                    context_str = f"Active Patient Report:\n{formatted_report}\n\n" if formatted_report else ""
                     messages.append({"role": "user", "content": f"{context_str}Medical Evidence:\n{evidence_text}\n\nUser query: {message}"})
 
                     res = self.groq_client.chat.completions.create(
@@ -546,7 +676,7 @@ class RagPipeline:
                     logger.warning(f"Agent chat model '{model_candidate}' failed: {e}")
 
         # Fallback using answer_question if Groq fails
-        dynamic_answer, rag_citations, _ = self.answer_question(message, {}, language)
+        dynamic_answer, rag_citations, _ = self.answer_question(message, patient_context or {}, language)
         return dynamic_answer, intent, rag_citations, suggested_actions
 
     def _extract_prescriptions(self, text: str) -> List[str]:

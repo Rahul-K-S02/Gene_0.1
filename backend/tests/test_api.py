@@ -103,3 +103,134 @@ def test_chat_endpoint():
     data = response.json()
     assert "answer" in data
     assert len(data["answer"]) > 20
+
+def test_chat_and_agent_receive_full_report_context():
+    full_report_context = {
+        "analysis_id": "GR-20261218-TEST",
+        "generated_at": "2026-12-18T14:25:00Z",
+        "patient_summary": {
+            "age": 24,
+            "sex": "male",
+            "bmi": 23.4,
+            "smoking_status": "never",
+            "physical_activity": 0.0,
+            "systolic_bp": 128,
+            "diastolic_bp": 82,
+            "diet_score": 6,
+            "sleep_hours": 9.0,
+        },
+        "disease_risks": [
+            {
+                "disease_id": "htn",
+                "disease_name": "Essential Hypertension",
+                "combined_percentile": 53.0,
+                "prs_percentile": 50.0,
+                "prs_standardized_z": 0.0,
+                "risk_category": "Elevated",
+                "fused_relative_risk": 1.32,
+                "fused_absolute_risk_10yr_pct": 18.7,
+                "genetic_contribution_pct": 34.0,
+                "lifestyle_contribution_pct": 66.0,
+                "snps_found": 0,
+                "snps_total": 20,
+                "key_risk_drivers": ["Physical inactivity (0 hrs/wk)"],
+                "top_shap_drivers": [{"feature": "Physical Activity", "impact": 0.21}],
+            }
+        ],
+        "clinvar_pathogenic_findings": [],
+        "pharmgkb_alerts": [],
+        "ai_lifestyle_prescriptions": ["Initiate 150-300 min/week moderate aerobic activity."],
+    }
+
+    from app.rag_pipeline import rag_pipeline
+    formatted = rag_pipeline._format_report_context(full_report_context)
+    assert "Essential Hypertension" in formatted
+    assert "18.7%" in formatted
+    assert "Combined=53.0th %ile" in formatted
+    assert "DNA PRS=50.0th %ile" in formatted
+    assert "Physical Activity: +0.2100" in formatted
+
+    res_chat = client.post("/api/v1/chat", json={
+        "question": "Explain my Essential Hypertension 10-year risk and PRS.",
+        "report_summary": full_report_context,
+        "language": "en",
+    })
+    assert res_chat.status_code == 200
+    assert "Essential Hypertension" in res_chat.json()["answer"]
+
+    res_agent = client.post("/api/v1/agent-chat", json={
+        "message": "What does my active report say about my blood pressure and activity?",
+        "conversation_history": [],
+        "patient_context": full_report_context,
+        "language": "en",
+    })
+    assert res_agent.status_code == 200
+    assert "Essential Hypertension" in res_agent.json()["reply"] or len(res_agent.json()["reply"]) > 20
+
+def test_clinician_feedback_stores_and_calibrates_future_predictions(tmp_path, monkeypatch):
+    from app.mongo_db import mongo_service
+
+    # Isolate document store in tmp_path so production MongoDB/local DB is untouched
+    monkeypatch.setattr(mongo_service, "is_connected", False)
+    monkeypatch.setattr(mongo_service, "db", None)
+    monkeypatch.setattr(mongo_service, "doc_db_path", tmp_path / "test_docs.db")
+    mongo_service._init_local_doc_store()
+
+    patient_payload = {
+        "lifestyle": {
+            "age": 49,
+            "sex": "female",
+            "bmi": 28.0,
+            "smoking_status": "never",
+            "physical_activity_hours_per_week": 1.0,
+            "mediterranean_diet_score": 5,
+            "systolic_bp": 124,
+            "sleep_hours": 7.0,
+            "alcohol_drinks_per_week": 4.0,
+            "family_history_cad": False,
+            "family_history_t2d": False,
+            "family_history_ad": False,
+        },
+        "genomic_data": {"rs2981582": 2.0, "rs3803662": 2.0},
+        "language": "en",
+    }
+
+    before_res = client.post("/api/v1/analyze", json=patient_payload)
+    assert before_res.status_code == 200
+    before_data = before_res.json()
+    bc_before = next(d for d in before_data["disease_risks"] if d["disease_id"] == "breast_cancer")
+    assert bc_before["clinician_review_count"] == 0
+    assert bc_before["clinician_calibration_multiplier"] == 1.0
+
+    # Specialist submits False Positive feedback (no cancer confirmed clinically)
+    fb_res = client.post("/api/v1/clinician-feedback", json={
+        "analysis_id": before_data["analysis_id"],
+        "disease_id": "breast_cancer",
+        "disease_name": "Breast Cancer",
+        "doctor_name": "Ananya Rao",
+        "specialization": "Medical Oncologist",
+        "medical_registration_id": "KMC-98421",
+        "institution": "City Cancer Institute",
+        "verdict": "false_positive",
+        "actual_clinical_outcome": False,
+        "clinical_explanation": "Biopsy and bilateral mammography are completely negative; patient has no cancer.",
+        "prs_z": bc_before["prs_standardized_z"],
+        "prs_percentile": bc_before["prs_percentile"],
+        "patient_features": before_data["patient_summary"],
+    })
+    assert fb_res.status_code == 200
+    assert fb_res.json()["status"] == "saved"
+
+    list_res = client.get("/api/v1/clinician-feedback?disease_id=breast_cancer")
+    assert list_res.status_code == 200
+    assert len(list_res.json()) == 1
+    assert list_res.json()[0]["medical_registration_id"] == "KMC-98421"
+
+    # Subsequent VCF/genomic prediction for similar patient is calibrated downward transparently
+    after_res = client.post("/api/v1/analyze", json=patient_payload)
+    assert after_res.status_code == 200
+    bc_after = next(d for d in after_res.json()["disease_risks"] if d["disease_id"] == "breast_cancer")
+    assert bc_after["clinician_review_count"] == 1
+    assert bc_after["clinician_calibration_multiplier"] < 1.0
+    assert bc_after["fused_relative_risk"] <= bc_before["fused_relative_risk"]
+    assert any("KMC-98421" in n for n in bc_after["clinician_notes"])

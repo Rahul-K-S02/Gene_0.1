@@ -6,6 +6,8 @@ import {
   HistoryItem,
   GovtScheme,
   User,
+  ClinicianFeedbackPayload,
+  ClinicianFeedbackRecord,
 } from './types';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -237,5 +239,30 @@ export async function simulateLifestyle(
   });
 
   if (!res.ok) throw new Error('Simulation failed');
+  return res.json();
+}
+
+// --- Clinician / Specialist Feedback ---
+export async function submitClinicianFeedback(payload: ClinicianFeedbackPayload) {
+  const res = await fetch(`${API_BASE_URL}/api/v1/clinician-feedback`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to submit specialist feedback');
+  }
+  return res.json();
+}
+
+export async function fetchClinicianFeedback(
+  diseaseId?: string
+): Promise<ClinicianFeedbackRecord[]> {
+  const url = diseaseId
+    ? `${API_BASE_URL}/api/v1/clinician-feedback?disease_id=${encodeURIComponent(diseaseId)}`
+    : `${API_BASE_URL}/api/v1/clinician-feedback`;
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) return [];
   return res.json();
 }

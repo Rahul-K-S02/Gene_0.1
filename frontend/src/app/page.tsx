@@ -16,6 +16,7 @@ import {
   refreshToken,
   logoutUser,
 } from '../lib/api';
+import { buildReportContext } from '../lib/reportContext';
 
 import { Navbar } from '../components/Navbar';
 import { DemoPresetSelector } from '../components/DemoPresetSelector';
@@ -34,6 +35,7 @@ import { GovtSchemesSection } from '../components/GovtSchemesSection';
 import { AuthModal } from '../components/AuthModal';
 import { HistoryDashboard } from '../components/HistoryDashboard';
 import { MedicalAiChatbot } from '../components/MedicalAiChatbot';
+import { ClinicianFeedbackModal } from '../components/ClinicianFeedbackModal';
 
 import { Sparkles, FileCheck, Landmark, BookOpen, AlertCircle, ShieldCheck, HeartPulse, Ribbon } from 'lucide-react';
 
@@ -75,6 +77,7 @@ export default function HomePage() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isChatModalOpen, setIsChatModalOpen] = useState(false);
+  const [isClinicianModalOpen, setIsClinicianModalOpen] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const schemesSectionRef = useRef<HTMLDivElement>(null);
@@ -365,6 +368,7 @@ export default function HomePage() {
               citations={analysisResult.evidence_citations}
               pdfBase64={analysisResult.pdf_report_base64}
               onOpenChat={() => setIsChatModalOpen(true)}
+              onOpenClinicianReview={() => setIsClinicianModalOpen(true)}
             />
           </div>
         )}
@@ -420,13 +424,22 @@ export default function HomePage() {
       <RagChatModal
         isOpen={isChatModalOpen}
         onClose={() => setIsChatModalOpen(false)}
-        reportSummary={analysisResult ? analysisResult.patient_summary : {}}
+        reportSummary={buildReportContext(analysisResult, selectedDiseaseId) ?? {}}
         language={language}
       />
 
+      {analysisResult && (
+        <ClinicianFeedbackModal
+          isOpen={isClinicianModalOpen}
+          onClose={() => setIsClinicianModalOpen(false)}
+          analysisResult={analysisResult}
+          defaultDiseaseId={selectedDiseaseId}
+        />
+      )}
+
       {/* 24/7 Medical AI Agent Chatbot */}
       <MedicalAiChatbot
-        patientContext={analysisResult ? analysisResult.patient_summary : undefined}
+        patientContext={buildReportContext(analysisResult, selectedDiseaseId)}
         language={language}
       />
     </div>

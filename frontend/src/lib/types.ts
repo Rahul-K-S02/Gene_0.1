@@ -45,6 +45,9 @@ export interface DiseaseRiskResult {
   shap_feature_importance: Record<string, number>;
   shap_waterfall_plot_b64?: string;
   key_risk_drivers: string[];
+  clinician_calibration_multiplier?: number;
+  clinician_review_count?: number;
+  clinician_notes?: string[];
 }
 
 export interface ClinVarAnnotation {
@@ -142,5 +145,43 @@ export interface AgentChatMessage {
   intent?: string;
   citations?: EvidenceCitation[];
   suggestedActions?: string[];
+  timestamp: string;
+}
+
+export interface ClinicianFeedbackPayload {
+  analysis_id: string;
+  disease_id: string;
+  disease_name?: string;
+  doctor_name: string;
+  specialization: string;
+  medical_registration_id: string;
+  institution?: string;
+  doctor_email?: string;
+  verdict: 'false_positive' | 'false_negative' | 'overestimated' | 'underestimated' | 'confirmed_accurate';
+  actual_clinical_outcome?: boolean;
+  clinical_explanation: string;
+  suggested_adjustment_notes?: string;
+  predicted_category?: string;
+  predicted_10yr_risk_pct?: number;
+  prs_z?: number;
+  prs_percentile?: number;
+  patient_features?: Record<string, any>;
+}
+
+export interface ClinicianFeedbackRecord {
+  feedback_id: string;
+  analysis_id: string;
+  disease_id: string;
+  disease_name: string;
+  doctor_name: string;
+  specialization: string;
+  medical_registration_id: string;
+  institution?: string;
+  verdict: string;
+  actual_clinical_outcome?: boolean;
+  clinical_explanation: string;
+  suggested_adjustment_notes?: string;
+  predicted_category?: string;
+  predicted_10yr_risk_pct?: number;
   timestamp: string;
 }

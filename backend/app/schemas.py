@@ -123,6 +123,9 @@ class DiseaseRiskResult(BaseModel):
     shap_feature_importance: Dict[str, float]
     shap_waterfall_plot_b64: Optional[str] = None
     key_risk_drivers: List[str] = []
+    clinician_calibration_multiplier: float = 1.0
+    clinician_review_count: int = 0
+    clinician_notes: List[str] = []
 
 class AnalysisRequest(BaseModel):
     lifestyle: LifestyleFactors
@@ -177,3 +180,30 @@ class AnalysisResponse(BaseModel):
     evidence_citations: List[Dict[str, str]]
     pdf_report_base64: Optional[str] = None
     system_status: Dict[str, Any]
+
+class ClinicianFeedbackRequest(BaseModel):
+    analysis_id: str
+    disease_id: str
+    disease_name: Optional[str] = None
+    doctor_name: str
+    specialization: str
+    medical_registration_id: str
+    institution: Optional[str] = ""
+    doctor_email: Optional[str] = ""
+    verdict: str  # false_positive | false_negative | overestimated | underestimated | confirmed_accurate
+    actual_clinical_outcome: Optional[bool] = None
+    clinical_explanation: str
+    suggested_adjustment_notes: Optional[str] = ""
+    predicted_category: Optional[str] = None
+    predicted_10yr_risk_pct: Optional[float] = None
+    prs_z: Optional[float] = 0.0
+    prs_percentile: Optional[float] = 50.0
+    patient_features: Optional[Dict[str, Any]] = None
+
+class ClinicianFeedbackResponse(BaseModel):
+    status: str
+    feedback_id: str
+    disease_id: str
+    verdict: str
+    message: str
+    timestamp: str
