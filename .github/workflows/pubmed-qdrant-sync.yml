@@ -29,11 +29,11 @@ jobs:
 
       - name: Checkout repository
         if: steps.check_qdrant.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Set up Python 3.11
         if: steps.check_qdrant.outputs.ready == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.11'
           cache: 'pip'
@@ -47,7 +47,7 @@ jobs:
 
       - name: Cache FastEmbed ONNX model
         if: steps.check_qdrant.outputs.ready == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.cache/fastembed
           key: fastembed-bge-small-en-v1.5
