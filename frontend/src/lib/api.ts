@@ -180,22 +180,34 @@ export async function analyzeRiskDirect(
   genomicData: Record<string, number> = {},
   language: string = 'en'
 ): Promise<AnalysisResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/analyze`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      lifestyle,
-      genomic_data: genomicData,
-      language,
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 50000);
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lifestyle,
+        genomic_data: genomicData,
+        language,
+      }),
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`Analysis failed: ${errorText}`);
+    if (!res.ok) {
+      const errorText = await res.text();
+      throw new Error(`Analysis failed: ${errorText}`);
+    }
+
+    return res.json();
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('Request timed out while waiting for the server. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return res.json();
 }
 
 export async function analyzeRiskWithVcf(
@@ -208,17 +220,29 @@ export async function analyzeRiskWithVcf(
   formData.append('lifestyle_json', JSON.stringify(lifestyle));
   formData.append('language', language);
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/analyze`, {
-    method: 'POST',
-    body: formData,
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 50000);
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/v1/analyze`, {
+      method: 'POST',
+      body: formData,
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    const errorText = await res.text();
-    throw new Error(`VCF analysis failed: ${errorText}`);
+    if (!res.ok) {
+      const errorText = await res.text();
+      throw new Error(`VCF analysis failed: ${errorText}`);
+    }
+
+    return res.json();
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      throw new Error('VCF analysis request timed out. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return res.json();
 }
 
 export async function simulateLifestyle(

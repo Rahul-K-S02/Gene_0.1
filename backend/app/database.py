@@ -1,6 +1,7 @@
 import json
 import logging
 import sqlite3
+import time
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -14,6 +15,7 @@ class DatabaseManager:
     def __init__(self):
         self.is_turso_active = False
         self.last_used_source = "sqlite"
+        self._turso_retry_after = 0.0
         self._init_local_db()
         self._check_turso_connection()
 
@@ -88,37 +90,106 @@ class DatabaseManager:
             );
             """)
             conn.commit()
+        self._seed_local_fallback_if_empty()
         logger.info(f"Local SQLite database initialized at {settings.LOCAL_DB_PATH}")
 
+    def _seed_local_fallback_if_empty(self):
+        """
+        Ensures local SQLite fallback always holds curated GWAS, ClinVar, and PharmGKB
+        reference panels so ephemeral containers (e.g. AWS ECS) never return 0 diseases
+        even if remote Turso has a transient network hiccup.
+        """
+        fallback_gwas = [
+            ("rs1333049", "9", 22125503, "CDKN2A/CDKN2B", "cad", "Coronary Artery Disease", "C", "G", 0.38, 0.47, 1.2e-52, "PMID:17554300"),
+            ("rs693", "2", 21237554, "APOB", "cad", "Coronary Artery Disease", "T", "C", 0.22, 0.35, 3.4e-18, "PMID:23974872"),
+            ("rs10455872", "6", 160952763, "LPA", "cad", "Coronary Artery Disease", "G", "A", 0.45, 0.07, 8.9e-31, "PMID:20031589"),
+            ("rs11591147", "1", 55505647, "PCSK9", "cad", "Coronary Artery Disease", "T", "G", -0.42, 0.02, 4.1e-12, "PMID:18451296"),
+            ("rs7903146", "10", 114758349, "TCF7L2", "t2d", "Type 2 Diabetes", "T", "C", 0.35, 0.30, 1.0e-110, "PMID:16415884"),
+            ("rs5215", "11", 17408630, "KCNJ11", "t2d", "Type 2 Diabetes", "T", "C", 0.16, 0.40, 2.3e-14, "PMID:17463248"),
+            ("rs1801282", "3", 12393125, "PPARG", "t2d", "Type 2 Diabetes", "G", "C", -0.14, 0.12, 1.1e-11, "PMID:10940562"),
+            ("rs9939609", "16", 53820527, "FTO", "t2d", "Type 2 Diabetes", "A", "T", 0.21, 0.42, 4.5e-26, "PMID:17434869"),
+            ("rs429358", "19", 45411941, "APOE", "ad", "Alzheimer's Disease", "C", "T", 1.15, 0.15, 1.0e-300, "PMID:8341653"),
+            ("rs7412", "19", 45412079, "APOE", "ad", "Alzheimer's Disease", "T", "C", -0.65, 0.08, 1.0e-85, "PMID:8341653"),
+            ("rs11136000", "8", 27463218, "CLU", "ad", "Alzheimer's Disease", "T", "C", -0.16, 0.36, 1.4e-25, "PMID:19734903"),
+            ("rs699", "1", 230710048, "AGT", "htn", "Essential Hypertension", "T", "C", 0.19, 0.41, 2.1e-15, "PMID:1388688"),
+            ("rs1799983", "7", 150699478, "NOS3", "htn", "Essential Hypertension", "T", "G", 0.16, 0.33, 4.4e-12, "PMID:9925695"),
+            ("rs5186", "3", 148858145, "AGTR1", "htn", "Essential Hypertension", "C", "A", 0.14, 0.28, 1.5e-09, "PMID:7911186"),
+            ("rs2981582", "10", 123348123, "FGFR2", "breast_cancer", "Breast Cancer", "T", "C", 0.26, 0.38, 2.0e-65, "PMID:17529967"),
+            ("rs3803662", "16", 52589123, "TOX3", "breast_cancer", "Breast Cancer", "T", "C", 0.22, 0.26, 1.4e-40, "PMID:17529967"),
+            ("rs889312", "5", 56081234, "MAP3K1", "breast_cancer", "Breast Cancer", "C", "A", 0.15, 0.31, 8.8e-19, "PMID:17529967"),
+            ("rs13281615", "8", 128394123, "8q24", "breast_cancer", "Breast Cancer", "G", "A", 0.17, 0.42, 4.2e-24, "PMID:17529967"),
+        ]
+        fallback_clinvar = [
+            ("rs80357906", "17", 43094860, "BRCA1", "Pathogenic", "reviewed by expert panel", "Hereditary Breast and Ovarian Cancer Syndrome", "VCV000055407"),
+            ("rs80359550", "13", 32340300, "BRCA2", "Pathogenic", "reviewed by expert panel", "Hereditary Breast and Ovarian Cancer Syndrome", "VCV000052447"),
+            ("rs121908028", "19", 11200140, "LDLR", "Pathogenic", "criteria provided, multiple submitters", "Familial Hypercholesterolemia 1", "VCV000003648"),
+            ("rs429358", "19", 45411941, "APOE", "Risk Factor", "reviewed by expert panel", "Alzheimer Disease, Late-Onset, Susceptibility To", "VCV000017842"),
+            ("rs121913627", "14", 23887010, "MYH7", "Pathogenic", "criteria provided, multiple submitters", "Hypertrophic Cardiomyopathy 1", "VCV000014092"),
+            ("rs121912497", "11", 2593450, "KCNQ1", "Pathogenic", "criteria provided, multiple submitters", "Long QT Syndrome 1", "VCV000004121"),
+        ]
+        fallback_pharmgkb = [
+            ("rs4244285", "CYP2C19", "Clopidogrel", "Metabolism / Efficacy", "CYP2C19 *2 reduces active metabolite formation. Consider alternative antiplatelet therapy (Prasugrel/Ticagrelor).", "Level 1A", "*2"),
+            ("rs4149056", "SLCO1B1", "Simvastatin", "Toxicity / Myopathy", "SLCO1B1 *5 impairs hepatic uptake and raises myopathy risk. Avoid high-dose simvastatin; consider rosuvastatin.", "Level 1A", "*5"),
+            ("rs9923231", "VKORC1", "Warfarin", "Dosage Sensitivity", "VKORC1 -1639G>A increases warfarin sensitivity. Reduce initial maintenance dose by 25-50%.", "Level 1A", "-1639A"),
+        ]
+        try:
+            with sqlite3.connect(str(settings.LOCAL_DB_PATH), check_same_thread=False) as conn:
+                cur = conn.cursor()
+                if cur.execute("SELECT COUNT(*) FROM gwas_weights").fetchone()[0] == 0:
+                    cur.executemany(
+                        "INSERT OR IGNORE INTO gwas_weights (rsid, chromosome, position, gene, disease_id, disease_name, effect_allele, other_allele, beta, maf, p_value, source_pmid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        fallback_gwas,
+                    )
+                if cur.execute("SELECT COUNT(*) FROM clinvar_variants").fetchone()[0] == 0:
+                    cur.executemany(
+                        "INSERT OR IGNORE INTO clinvar_variants (rsid, chromosome, position, gene, clinical_significance, review_status, phenotype, accession) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        fallback_clinvar,
+                    )
+                if cur.execute("SELECT COUNT(*) FROM pharmgkb_variants").fetchone()[0] == 0:
+                    cur.executemany(
+                        "INSERT OR IGNORE INTO pharmgkb_variants (rsid, gene, drug, phenotype_category, clinical_recommendation, level_of_evidence, variant_allele) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        fallback_pharmgkb,
+                    )
+                conn.commit()
+        except Exception as ex:
+            logger.warning(f"Local fallback seed check skipped: {ex}")
+
     def _check_turso_connection(self):
-        """Verifies remote Turso connection via LibSQL pipeline API."""
+        """Verifies remote Turso connection via LibSQL pipeline API with retry."""
         if not settings.TURSO_DATABASE_URL or not settings.TURSO_AUTH_TOKEN:
             self.is_turso_active = False
             return
 
-        try:
-            base_url = settings.TURSO_DATABASE_URL.replace("libsql://", "https://")
-            url = f"{base_url}/v2/pipeline"
-            payload = json.dumps({
-                "requests": [{"type": "execute", "stmt": {"sql": "SELECT 1;"}}]
-            }).encode("utf-8")
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                headers={
-                    "Authorization": f"Bearer {settings.TURSO_AUTH_TOKEN}",
-                    "Content-Type": "application/json"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=4) as resp:
-                if resp.status == 200:
-                    self.is_turso_active = True
-                    logger.info("Connected to remote Turso database.")
-                    self._ensure_turso_sync_table()
-                    return
-        except Exception as ex:
-            logger.warning(f"Turso connection check failed: {ex}. Using local SQLite.")
-            self.is_turso_active = False
+        base_url = settings.TURSO_DATABASE_URL.replace("libsql://", "https://")
+        url = f"{base_url}/v2/pipeline"
+        payload = json.dumps({
+            "requests": [{"type": "execute", "stmt": {"sql": "SELECT 1;"}}]
+        }).encode("utf-8")
+
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={
+                        "Authorization": f"Bearer {settings.TURSO_AUTH_TOKEN}",
+                        "Content-Type": "application/json"
+                    }
+                )
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    if resp.status == 200:
+                        self.is_turso_active = True
+                        self._turso_retry_after = 0.0
+                        logger.info("Connected to remote Turso database.")
+                        self._ensure_turso_sync_table()
+                        return
+            except Exception as ex:
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                logger.warning(f"Turso connection check failed: {ex}. Using local SQLite (will retry automatically).")
+                self.is_turso_active = False
+                self._turso_retry_after = time.time() + 20.0
 
     def _ensure_turso_sync_table(self):
         """Ensures sync_state table exists in remote Turso."""
@@ -165,46 +236,60 @@ class DatabaseManager:
             }
         )
 
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            results = data.get("results", [])
-            if not results:
-                return []
-            
-            res_obj = results[0]
-            if res_obj.get("type") == "error":
-                raise RuntimeError(res_obj.get("error", {}).get("message", "Turso error"))
+        last_err = None
+        for attempt in range(2):
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    results = data.get("results", [])
+                    if not results:
+                        return []
 
-            exec_res = res_obj.get("response", {}).get("result", {})
-            cols = [c["name"] for c in exec_res.get("cols", [])]
-            rows = exec_res.get("rows", [])
+                    res_obj = results[0]
+                    if res_obj.get("type") == "error":
+                        raise RuntimeError(res_obj.get("error", {}).get("message", "Turso error"))
 
-            mapped_rows = []
-            for r in rows:
-                row_dict = {}
-                for idx, col_name in enumerate(cols):
-                    cell = r[idx] if idx < len(r) else {}
-                    val = cell.get("value") if isinstance(cell, dict) else cell
-                    row_dict[col_name] = val
-                mapped_rows.append(row_dict)
+                    exec_res = res_obj.get("response", {}).get("result", {})
+                    cols = [c["name"] for c in exec_res.get("cols", [])]
+                    rows = exec_res.get("rows", [])
 
-            return mapped_rows
+                    mapped_rows = []
+                    for r in rows:
+                        row_dict = {}
+                        for idx, col_name in enumerate(cols):
+                            cell = r[idx] if idx < len(r) else {}
+                            val = cell.get("value") if isinstance(cell, dict) else cell
+                            row_dict[col_name] = val
+                        mapped_rows.append(row_dict)
+
+                    return mapped_rows
+            except Exception as ex:
+                last_err = ex
+                if attempt == 0:
+                    time.sleep(0.3)
+        raise last_err
 
     def fetch_all(self, query: str, params: tuple = ()) -> List[Dict[str, Any]]:
         """
-        Executes query against remote Turso first (with automatic column mapping),
-        falling back to local SQLite if Turso is unreachable.
+        Executes query against remote Turso first (with automatic recovery after transient errors),
+        falling back to pre-seeded local SQLite if Turso is temporarily unreachable.
         """
-        if self.is_turso_active and settings.TURSO_DATABASE_URL:
-            try:
-                # Apply column mapping if querying GWAS or ClinVar
-                adapted_query, adapted_params = self._adapt_query_for_turso(query, params)
-                turso_rows = self.execute_turso_query(adapted_query, adapted_params)
-                self.last_used_source = "turso"
-                return self._adapt_rows_from_turso(turso_rows, query)
-            except Exception as ex:
-                logger.warning(f"Remote Turso query failed: {ex}. Falling back to SQLite.")
-                self.is_turso_active = False
+        if settings.TURSO_DATABASE_URL and settings.TURSO_AUTH_TOKEN:
+            if not self.is_turso_active and time.time() >= self._turso_retry_after:
+                self._turso_retry_after = time.time() + 20.0
+                self.is_turso_active = True
+
+            if self.is_turso_active:
+                try:
+                    adapted_query, adapted_params = self._adapt_query_for_turso(query, params)
+                    turso_rows = self.execute_turso_query(adapted_query, adapted_params)
+                    self.last_used_source = "turso"
+                    self._turso_retry_after = 0.0
+                    return self._adapt_rows_from_turso(turso_rows, query)
+                except Exception as ex:
+                    logger.warning(f"Remote Turso query failed: {ex}. Using SQLite fallback for 20s before retry.")
+                    self.is_turso_active = False
+                    self._turso_retry_after = time.time() + 20.0
 
         # SQLite Fallback
         self.last_used_source = "sqlite_fallback"

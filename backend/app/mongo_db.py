@@ -38,7 +38,8 @@ class MongoService:
         self._init_local_doc_store()
 
     def _init_local_doc_store(self):
-        self.doc_db_path = settings.DATA_DIR / "generisk_docs.db"
+        if not getattr(self, "doc_db_path", None):
+            self.doc_db_path = settings.DATA_DIR / "generisk_docs.db"
         with sqlite3.connect(str(self.doc_db_path)) as conn:
             cursor = conn.cursor()
             cursor.execute("""
@@ -219,13 +220,17 @@ class MongoService:
         disease_id: str,
         prs_z: float,
         patient_features: Dict[str, Any],
+        preloaded_records: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Computes a bounded, similarity-weighted risk calibration multiplier for a disease
         based on stored specialist corrections. Raw PRS math stays untouched; only the
         late-fusion relative risk receives a bounded adjustment in [0.65, 1.45].
         """
-        records = self.get_clinician_feedback(disease_id=disease_id, limit=100)
+        if preloaded_records is not None:
+            records = [r for r in preloaded_records if r.get("disease_id") == disease_id]
+        else:
+            records = self.get_clinician_feedback(disease_id=disease_id, limit=100)
         if not records:
             return {"multiplier": 1.0, "review_count": 0, "notes": []}
 

@@ -234,3 +234,38 @@ def test_clinician_feedback_stores_and_calibrates_future_predictions(tmp_path, m
     assert bc_after["clinician_calibration_multiplier"] < 1.0
     assert bc_after["fused_relative_risk"] <= bc_before["fused_relative_risk"]
     assert any("KMC-98421" in n for n in bc_after["clinician_notes"])
+
+def test_fresh_empty_sqlite_fallback_seeds_and_recovers(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.database import db_manager
+
+    fresh_db = tmp_path / "fresh_container.db"
+    monkeypatch.setattr(settings, "LOCAL_DB_PATH", fresh_db)
+    monkeypatch.setattr(settings, "TURSO_DATABASE_URL", "")
+    monkeypatch.setattr(db_manager, "is_turso_active", False)
+    db_manager._init_local_db()
+
+    panel_res = client.get("/api/v1/supported-panel")
+    assert panel_res.status_code == 200
+    assert len(panel_res.json()) >= 15
+
+    analyze_res = client.post("/api/v1/analyze", json={
+        "lifestyle": {
+            "age": 35,
+            "sex": "male",
+            "bmi": 24.5,
+            "smoking_status": "never",
+            "physical_activity_hours_per_week": 3.0,
+            "mediterranean_diet_score": 7,
+            "systolic_bp": 120,
+            "sleep_hours": 7.5,
+            "alcohol_drinks_per_week": 1.0,
+            "family_history_cad": False,
+            "family_history_t2d": False,
+            "family_history_ad": False,
+        },
+        "genomic_data": {"rs1333049": 1.0},
+        "language": "en",
+    })
+    assert analyze_res.status_code == 200
+    assert len(analyze_res.json()["disease_risks"]) >= 5

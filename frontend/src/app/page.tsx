@@ -189,10 +189,15 @@ export default function HomePage() {
 
     try {
       const result = await analyzeRiskDirect(lifestyle, genomicData, language);
-      setAnalysisResult(result);
-      if (result.disease_risks.length > 0) {
-        setSelectedDiseaseId(result.disease_risks[0].disease_id);
+      if (!result.disease_risks || result.disease_risks.length === 0) {
+        setErrorMessage(
+          'No disease risk panels were returned by the server (GWAS reference database temporarily empty). Please wait a few seconds and try again.'
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
       }
+      setAnalysisResult(result);
+      setSelectedDiseaseId(result.disease_risks[0].disease_id);
 
       // Automatically save to MongoDB history if authenticated
       if (authToken) {
@@ -208,6 +213,7 @@ export default function HomePage() {
       }, 100);
     } catch (err: any) {
       setErrorMessage(err?.message || 'Analysis failed. Please check inputs.');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setLoading(false);
     }

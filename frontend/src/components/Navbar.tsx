@@ -122,19 +122,10 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           )}
 
-          {/* Language Selector */}
-          <div className="flex items-center space-x-1 rounded-xl border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700">
+          {/* Language Selector (English only) */}
+          <div className="flex items-center space-x-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">
             <Globe className="h-3.5 w-3.5 text-slate-400" />
-            <select
-              value={language}
-              onChange={(e) => onLanguageChange(e.target.value)}
-              className="bg-transparent text-xs font-bold focus:outline-none cursor-pointer"
-            >
-              <option value="en">English</option>
-              <option value="hi">हिंदी (Hindi)</option>
-              <option value="kn">ಕನ್ನಡ (Kannada)</option>
-              <option value="es">Español</option>
-            </select>
+            <span className="text-xs font-bold">English</span>
           </div>
         </div>
       </div>

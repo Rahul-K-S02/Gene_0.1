@@ -593,16 +593,18 @@ async def analyze_genomic_risk(request: Request):
         "sleep_hours": lifestyle.sleep_hours
     }
 
-    # 3. Late-Fusion & SHAP Explainability (with Specialist Clinical Calibration)
+    # 3. Late-Fusion & SHAP Explainability (with single-query Specialist Clinical Calibration)
     disease_risk_results: List[DiseaseRiskResult] = []
     primary_shap_mode = "real_shap"
     clinician_calibrated_diseases = 0
+    all_clinician_feedback = mongo_service.get_clinician_feedback(disease_id=None, limit=300)
 
     for d_id, prs_info in prs_results.items():
         cal = mongo_service.compute_clinician_calibration(
             disease_id=d_id,
             prs_z=prs_info["standardized_z"],
             patient_features=patient_dict,
+            preloaded_records=all_clinician_feedback,
         )
         if cal["review_count"] > 0 and abs(cal["multiplier"] - 1.0) >= 0.005:
             clinician_calibrated_diseases += 1

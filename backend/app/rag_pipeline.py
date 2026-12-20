@@ -429,7 +429,7 @@ class RagPipeline:
                         ],
                         temperature=0.3,
                         max_tokens=2500,
-                        timeout=25.0
+                        timeout=15.0
                     )
                     raw_text = response.choices[0].message.content
                     prescriptions = self._extract_prescriptions(raw_text)
